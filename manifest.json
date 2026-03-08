@@ -1,0 +1,49 @@
+{
+  "name": "Ghost Run Telemetry Visualizer",
+  "short_name": "Ghost Run",
+  "description": "Record your drive with real GPS + accelerometer, then replay it as a 3D neon trail with G-force color coding.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "landscape-primary",
+  "background_color": "#010810",
+  "theme_color": "#00ccff",
+  "categories": ["utilities", "sports", "navigation"],
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New Recording",
+      "short_name": "Record",
+      "description": "Start recording a new drive",
+      "url": "./index.html?mode=record",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Demo Run",
+      "short_name": "Demo",
+      "description": "Watch the demo ghost lap",
+      "url": "./index.html?mode=demo",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    }
+  ],
+  "related_applications": [],
+  "prefer_related_applications": false
+}

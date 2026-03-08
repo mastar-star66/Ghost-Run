@@ -1,0 +1,1839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+  <meta name="theme-color" content="#010810"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="Ghost Run"/>
+  <meta name="description" content="Record your drive with real GPS + accelerometer, then replay it as a 3D neon trail with G-force color coding."/>
+  <link rel="manifest" href="manifest.json"/>
+  <link rel="icon" type="image/svg+xml" href="icon.svg"/>
+  <link rel="apple-touch-icon" href="icon-192.png"/>
+  <title>Ghost Run · Telemetry Visualizer</title>
+
+  <!-- Three.js r128 — no build step, works directly on GitHub Pages -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    /* ─── RESET & BASE ──────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:        #010810;
+      --panel:     rgba(1, 9, 22, 0.92);
+      --border:    #061a2e;
+      --dim:       #0d2540;
+      --mid:       #1a3a60;
+      --cyan:      #00ccff;
+      --green:     #00ff88;
+      --red:       #ff1a33;
+      --amber:     #ff8800;
+      --blue:      #2255ff;
+      --white:     #c8ddf0;
+      --font:      'Courier New', 'Lucida Console', monospace;
+    }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--white); font-family: var(--font); }
+
+    /* ─── SCREENS ───────────────────────────────────────────────────── */
+    .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity 0.4s; }
+    .screen.hidden { opacity: 0; pointer-events: none; }
+
+    /* ─── HOME SCREEN ───────────────────────────────────────────────── */
+    #home {
+      background: radial-gradient(ellipse at 50% 40%, #020e1c 0%, var(--bg) 70%);
+      gap: 0;
+    }
+    .home-grid {
+      /* subtle perspective grid */
+      position: absolute; inset: 0; pointer-events: none;
+      background-image:
+        linear-gradient(rgba(0,60,100,0.07) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,60,100,0.07) 1px, transparent 1px);
+      background-size: 40px 40px;
+      transform: perspective(600px) rotateX(30deg);
+      transform-origin: 50% 100%;
+    }
+    .home-title { text-align: center; margin-bottom: 44px; position: relative; z-index: 1; }
+    .home-title .eyebrow { color: var(--dim); font-size: 10px; letter-spacing: 8px; margin-bottom: 10px; }
+    .home-title h1 {
+      font-size: clamp(28px, 6vw, 52px);
+      letter-spacing: 10px;
+      color: #fff;
+      text-shadow: 0 0 30px var(--cyan), 0 0 80px #003355;
+      line-height: 1.1;
+    }
+    .home-title .subtitle { color: var(--mid); font-size: 10px; letter-spacing: 4px; margin-top: 12px; }
+
+    .mode-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr);
+      gap: 14px; width: min(520px, 94vw); position: relative; z-index: 1;
+      margin-bottom: 32px;
+    }
+    .mode-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 22px 16px 18px;
+      cursor: pointer;
+      transition: border-color 0.2s, transform 0.15s, box-shadow 0.2s;
+      text-align: center;
+      user-select: none;
+    }
+    .mode-card:hover, .mode-card:focus-visible {
+      border-color: var(--cyan);
+      transform: translateY(-3px);
+      box-shadow: 0 8px 32px rgba(0,150,220,0.18);
+      outline: none;
+    }
+    .mode-card .icon { font-size: 26px; margin-bottom: 10px; line-height: 1; }
+    .mode-card .label { color: var(--cyan); font-size: 10px; letter-spacing: 4px; margin-bottom: 6px; }
+    .mode-card .desc { color: var(--dim); font-size: 9px; line-height: 1.6; letter-spacing: 1px; }
+
+    .saved-runs-bar {
+      width: min(520px, 94vw); position: relative; z-index: 1;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 3px;
+      padding: 12px 16px;
+    }
+    .saved-runs-bar .bar-title { color: var(--dim); font-size: 8px; letter-spacing: 4px; margin-bottom: 8px; }
+    .saved-list { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+    .saved-chip {
+      flex-shrink: 0; background: transparent; border: 1px solid var(--border);
+      border-radius: 2px; padding: 5px 10px; cursor: pointer; font-family: var(--font);
+      color: var(--mid); font-size: 9px; letter-spacing: 1px; white-space: nowrap;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .saved-chip:hover { border-color: var(--cyan); color: var(--cyan); }
+    .saved-chip .chip-del { margin-left: 8px; color: var(--red); opacity: 0.6; }
+    .no-saves { color: var(--dim); font-size: 9px; letter-spacing: 2px; padding: 2px 0; }
+
+    /* ─── RECORD SCREEN ─────────────────────────────────────────────── */
+    #record { background: var(--bg); gap: 20px; padding: 20px; }
+    .rec-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 24px; width: min(400px, 94vw); }
+    .rec-title { color: var(--dim); font-size: 8px; letter-spacing: 6px; margin-bottom: 20px; }
+    .rec-status { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .rec-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--dim); flex-shrink: 0;
+      transition: background 0.3s;
+    }
+    .rec-dot.active { background: var(--red); animation: pulse 1s infinite; }
+    .rec-dot.ready { background: var(--green); }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .rec-status-text { font-size: 10px; color: var(--white); letter-spacing: 2px; }
+
+    .rec-stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+    .rec-stat { background: rgba(0,0,0,0.3); border: 1px solid var(--border); border-radius: 2px; padding: 10px; }
+    .rec-stat .rs-label { color: var(--dim); font-size: 7px; letter-spacing: 3px; margin-bottom: 4px; }
+    .rec-stat .rs-value { color: var(--cyan); font-size: 18px; letter-spacing: 1px; }
+
+    .rec-note { color: var(--dim); font-size: 8px; line-height: 1.7; letter-spacing: 1px; margin-bottom: 20px; padding: 10px; border-left: 2px solid var(--border); }
+
+    /* ─── UPLOAD SCREEN ─────────────────────────────────────────────── */
+    #upload { background: var(--bg); }
+    .upload-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 30px; width: min(440px, 94vw); text-align: center; }
+    .dropzone {
+      border: 2px dashed var(--border); border-radius: 3px;
+      padding: 40px 20px; margin: 20px 0; cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .dropzone:hover, .dropzone.drag-over { border-color: var(--cyan); background: rgba(0,200,255,0.04); }
+    .dropzone .dz-icon { font-size: 32px; margin-bottom: 12px; opacity: 0.5; }
+    .dropzone .dz-text { color: var(--mid); font-size: 10px; letter-spacing: 2px; line-height: 1.8; }
+    .dropzone .dz-sub { color: var(--dim); font-size: 8px; letter-spacing: 2px; margin-top: 6px; }
+    #file-input { display: none; }
+    .format-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; text-align: left; }
+    .format-item { padding: 8px 10px; border: 1px solid var(--border); border-radius: 2px; }
+    .format-item .fmt-type { color: var(--cyan); font-size: 9px; letter-spacing: 3px; }
+    .format-item .fmt-desc { color: var(--dim); font-size: 8px; letter-spacing: 1px; margin-top: 3px; line-height: 1.5; }
+
+    /* ─── VIZ SCREEN ────────────────────────────────────────────────── */
+    #viz { background: var(--bg); }
+    #three-canvas { position: absolute; inset: 0; }
+    .scanlines {
+      position: absolute; inset: 0; pointer-events: none; z-index: 2;
+      background-image: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.07) 2px, rgba(0,0,0,0.07) 4px);
+    }
+
+    /* HUD elements */
+    .hud { position: absolute; z-index: 10; pointer-events: none; }
+    .hud.interactive { pointer-events: all; }
+    .hud-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 12px 14px;
+      backdrop-filter: blur(6px);
+    }
+    .hud-title { color: var(--dim); font-size: 7px; letter-spacing: 4px; margin-bottom: 10px; }
+
+    /* Top bar */
+    #hud-top {
+      top: 0; left: 0; right: 0;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      padding: 14px 16px;
+    }
+    .top-left h2 { font-size: 13px; letter-spacing: 6px; color: #fff; text-shadow: 0 0 20px var(--cyan); }
+    .top-left .sub { color: var(--dim); font-size: 7px; letter-spacing: 4px; margin-top: 3px; }
+    .top-right { display: flex; gap: 8px; }
+
+    /* Left panel */
+    #hud-left { top: 70px; left: 14px; width: 166px; display: flex; flex-direction: column; gap: 10px; }
+
+    /* Right panel */
+    #hud-right { top: 70px; right: 14px; width: 190px; display: flex; flex-direction: column; gap: 10px; }
+
+    /* Stat rows */
+    .stat-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 10px; }
+    .stat-row:last-child { margin-bottom: 0; }
+    .stat-label { color: var(--dim); font-size: 7px; letter-spacing: 2.5px; flex-shrink: 0; }
+    .stat-value { font-size: 13px; font-weight: bold; letter-spacing: 1px; text-align: right; transition: color 0.3s; }
+
+    /* Legend */
+    .legend-item { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
+    .legend-item:last-child { margin-bottom: 0; }
+    .legend-dot { width: 24px; height: 3px; border-radius: 2px; flex-shrink: 0; }
+    .legend-text { color: var(--dim); font-size: 7.5px; letter-spacing: 1.5px; }
+
+    /* Camera mode buttons */
+    .cam-grid { display: flex; gap: 6px; }
+    .cam-btn {
+      flex: 1; background: transparent;
+      border: 1px solid var(--border); border-radius: 2px;
+      color: var(--dim); font-family: var(--font);
+      font-size: 8px; letter-spacing: 1.5px;
+      padding: 5px 0; cursor: pointer;
+      transition: all 0.15s;
+    }
+    .cam-btn.active, .cam-btn:hover { border-color: var(--cyan); color: var(--cyan); }
+
+    /* G-meter */
+    #hud-gmeter { bottom: 80px; left: 50%; transform: translateX(-50%); }
+
+    /* Bottom bar */
+    #hud-bottom {
+      bottom: 0; left: 0; right: 0; pointer-events: all;
+      background: rgba(1,5,16,0.97);
+      border-top: 1px solid var(--border);
+      padding: 10px 16px 8px;
+    }
+    .timeline-row { display: flex; align-items: center; gap: 12px; margin-bottom: 7px; }
+    .timeline-track { flex: 1; position: relative; height: 20px; }
+    .timeline-colors { /* colored background of scrubber */ position: absolute; top: 7px; left: 0; right: 0; height: 6px; border-radius: 3px; overflow: hidden; display: flex; }
+    .timeline-colors div { flex: 1; }
+    #scrubber {
+      position: relative; z-index: 2; width: 100%;
+      -webkit-appearance: none; appearance: none;
+      height: 20px; background: transparent; cursor: pointer; outline: none;
+    }
+    #scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 14px; height: 14px;
+      border-radius: 50%; background: var(--cyan);
+      border: 2px solid var(--bg);
+      box-shadow: 0 0 8px var(--cyan);
+      cursor: grab;
+    }
+    #scrubber::-webkit-slider-runnable-track { height: 4px; background: transparent; }
+    #scrubber::-moz-range-thumb {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: var(--cyan); border: 2px solid var(--bg);
+      box-shadow: 0 0 8px var(--cyan); cursor: grab;
+    }
+    .ctrl-btn {
+      background: transparent; border: 1px solid var(--dim);
+      color: var(--dim); font-family: var(--font);
+      font-size: 9px; letter-spacing: 1.5px;
+      padding: 5px 10px; border-radius: 2px; cursor: pointer;
+      white-space: nowrap; transition: all 0.15s;
+    }
+    .ctrl-btn:hover, .ctrl-btn.active { border-color: var(--cyan); color: var(--cyan); }
+    .ctrl-btn.danger:hover { border-color: var(--red); color: var(--red); }
+    .time-display { color: var(--dim); font-size: 13px; letter-spacing: 3px; min-width: 80px; text-align: right; font-weight: bold; }
+    .bottom-hint { color: #061a2e; font-size: 7px; letter-spacing: 3px; }
+
+    /* ─── SHARED BUTTON ─────────────────────────────────────────────── */
+    .btn {
+      font-family: var(--font); font-size: 10px; letter-spacing: 3px;
+      padding: 12px 28px; border-radius: 3px; cursor: pointer;
+      border: 1px solid; transition: all 0.2s; user-select: none;
+    }
+    .btn-primary { background: rgba(0,200,255,0.1); border-color: var(--cyan); color: var(--cyan); }
+    .btn-primary:hover { background: rgba(0,200,255,0.2); box-shadow: 0 0 20px rgba(0,200,255,0.25); }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--mid); }
+    .btn-ghost:hover { border-color: var(--mid); color: var(--white); }
+    .btn-danger { background: transparent; border-color: #1a0005; color: #330008; }
+    .btn-danger:hover { border-color: var(--red); color: var(--red); }
+    .btn-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 20px; }
+
+    /* ─── TOAST ─────────────────────────────────────────────────────── */
+    #toast {
+      position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%);
+      background: rgba(1,9,22,0.95); border: 1px solid var(--border);
+      border-radius: 3px; padding: 10px 22px;
+      font-size: 9px; letter-spacing: 2px; color: var(--cyan);
+      z-index: 999; transition: opacity 0.3s;
+      pointer-events: none; white-space: nowrap;
+    }
+    #toast.hidden { opacity: 0; }
+
+    /* ─── LOADING ───────────────────────────────────────────────────── */
+    #loader {
+      position: fixed; inset: 0; background: var(--bg);
+      display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px; z-index: 9999;
+      transition: opacity 0.5s;
+    }
+    #loader.hidden { opacity: 0; pointer-events: none; }
+    .loader-ring {
+      width: 44px; height: 44px; border-radius: 50%;
+      border: 2px solid var(--border);
+      border-top-color: var(--cyan);
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loader-text { color: var(--dim); font-size: 9px; letter-spacing: 4px; }
+
+    /* ─── RESPONSIVE ────────────────────────────────────────────────── */
+    @media (max-width: 700px) {
+      .mode-grid { grid-template-columns: 1fr; gap: 8px; }
+      #hud-left, #hud-right { display: none; }
+      #hud-top { flex-direction: column; gap: 8px; }
+    }
+
+    /* ─── PWA INSTALL BANNER ────────────────────────────────────────── */
+    /*
+     * This banner intercepts Chrome's beforeinstallprompt event so we
+     * can present our own UI instead of the generic browser bottom sheet.
+     * It slides up from the bottom, matches the app's neon aesthetic,
+     * and remembers dismissals so it doesn't harass the user every visit.
+     */
+    #install-banner {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      z-index: 10000;
+      /* Slide-up animation — starts offscreen and drops into view */
+      transform: translateY(100%);
+      transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    #install-banner.visible {
+      transform: translateY(0);
+    }
+    .install-inner {
+      margin: 0 auto;
+      max-width: 560px;
+      /* On mobile, edge-to-edge; on desktop, a floating card above the bottom */
+      margin-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    @media (min-width: 600px) {
+      /* On wider screens the banner floats as a card, not a full-width bar */
+      #install-banner { bottom: 22px; left: 50%; right: auto; transform: translateY(calc(100% + 30px)); width: 480px; margin-left: -240px; }
+      #install-banner.visible { transform: translateY(0); }
+      .install-inner { margin-bottom: 0; border-radius: 4px; overflow: hidden; }
+    }
+    .install-body {
+      background: rgba(1, 10, 24, 0.97);
+      border: 1px solid #0a2a44;
+      border-bottom: none;
+      padding: 18px 20px 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      /* Top accent line — the only color that bleeds into the neutral dark */
+      border-top: 2px solid var(--cyan);
+      box-shadow: 0 -8px 40px rgba(0, 180, 255, 0.08), 0 -2px 0 var(--cyan);
+      backdrop-filter: blur(12px);
+    }
+    @media (min-width: 600px) {
+      .install-body { border-bottom: 1px solid #0a2a44; border-radius: 4px; }
+    }
+    .install-icon {
+      width: 52px; height: 52px;
+      border-radius: 12px;
+      border: 1px solid #0d2a40;
+      flex-shrink: 0;
+      overflow: hidden;
+      /* Subtle glow matching the app's neon palette */
+      box-shadow: 0 0 16px rgba(0, 200, 255, 0.2);
+    }
+    .install-icon img { width: 100%; height: 100%; display: block; }
+    .install-text { flex: 1; min-width: 0; }
+    .install-title {
+      color: var(--white);
+      font-size: 11px;
+      letter-spacing: 4px;
+      margin-bottom: 5px;
+      /* Subtle cyan glow on the headline, not full-brightness */
+      text-shadow: 0 0 12px rgba(0, 200, 255, 0.4);
+    }
+    .install-desc {
+      color: var(--mid);
+      font-size: 8px;
+      letter-spacing: 1.5px;
+      line-height: 1.7;
+    }
+    .install-desc span {
+      /* Highlight key features inline */
+      color: #2a5070;
+    }
+    .install-actions { display: flex; flex-direction: column; gap: 7px; flex-shrink: 0; }
+    .install-btn {
+      font-family: var(--font);
+      font-size: 9px;
+      letter-spacing: 2.5px;
+      padding: 8px 18px;
+      border-radius: 2px;
+      cursor: pointer;
+      border: 1px solid;
+      white-space: nowrap;
+      transition: all 0.18s;
+      min-width: 100px;
+      text-align: center;
+    }
+    .install-btn-primary {
+      background: rgba(0, 200, 255, 0.12);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+    .install-btn-primary:hover {
+      background: rgba(0, 200, 255, 0.25);
+      box-shadow: 0 0 16px rgba(0, 200, 255, 0.3);
+    }
+    .install-btn-dismiss {
+      background: transparent;
+      border-color: #061828;
+      color: #0d2540;
+    }
+    .install-btn-dismiss:hover {
+      border-color: var(--dim);
+      color: var(--dim);
+    }
+    /* iOS-specific instruction panel (Safari doesn't support beforeinstallprompt) */
+    .install-ios-hint {
+      background: rgba(1,10,24,0.97);
+      border: 1px solid #0a2a44;
+      border-top: 2px solid #1a4a6a;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 8px;
+      letter-spacing: 1.5px;
+      color: var(--mid);
+      line-height: 1.7;
+    }
+    .ios-hint-icon { font-size: 20px; flex-shrink: 0; }
+    /* Progress dots — show the user the two-tap install flow on iOS */
+    .ios-steps { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+    .ios-step {
+      background: #051525;
+      border: 1px solid #0a2540;
+      border-radius: 2px;
+      padding: 3px 8px;
+      font-size: 7px;
+      letter-spacing: 1px;
+      color: #1a4060;
+    }
+    .ios-step.highlight { border-color: #1a5070; color: #2a7090; }
+  </style>
+</head>
+<body>
+
+<!-- Loading spinner (shown while Three.js initializes) -->
+<div id="loader">
+  <div class="loader-ring"></div>
+  <div class="loader-text">INITIALIZING GHOST RUN</div>
+</div>
+
+<!-- Toast notification -->
+<div id="toast" class="hidden"></div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     SCREEN: HOME
+════════════════════════════════════════════════════════════════════════════ -->
+<div id="home" class="screen hidden">
+  <div class="home-grid"></div>
+
+  <div class="home-title">
+    <div class="eyebrow">KDFE · FIELD ENERGETICS LAB</div>
+    <h1>GHOST RUN</h1>
+    <div class="subtitle">TELEMETRY VISUALIZER · 3.6L V6 EDITION</div>
+  </div>
+
+  <div class="mode-grid">
+    <div class="mode-card" tabindex="0" onclick="App.startDemo()">
+      <div class="icon">👻</div>
+      <div class="label">DEMO</div>
+      <div class="desc">Watch a pre-generated lap with realistic G-force signatures</div>
+    </div>
+    <div class="mode-card" tabindex="0" onclick="App.startRecord()">
+      <div class="icon">⚡</div>
+      <div class="label">RECORD</div>
+      <div class="desc">Live GPS + accelerometer capture from your mounted phone</div>
+    </div>
+    <div class="mode-card" tabindex="0" onclick="App.startUpload()">
+      <div class="icon">📂</div>
+      <div class="label">LOAD FILE</div>
+      <div class="desc">Import GPX from Strava / Garmin or CSV from Python script</div>
+    </div>
+  </div>
+
+  <div class="saved-runs-bar">
+    <div class="bar-title">SAVED RUNS</div>
+    <div class="saved-list" id="saved-list">
+      <div class="no-saves">NO SAVED RUNS — RECORD OR IMPORT A LAP</div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     SCREEN: RECORD
+════════════════════════════════════════════════════════════════════════════ -->
+<div id="record" class="screen hidden">
+  <div class="rec-panel">
+    <div class="rec-title">LIVE TELEMETRY CAPTURE</div>
+
+    <div class="rec-status">
+      <div class="rec-dot" id="rec-dot"></div>
+      <div class="rec-status-text" id="rec-status-text">AWAITING PERMISSIONS</div>
+    </div>
+
+    <div class="rec-stats-grid">
+      <div class="rec-stat">
+        <div class="rs-label">GPS ACCURACY</div>
+        <div class="rs-value" id="rec-gps-acc">—</div>
+      </div>
+      <div class="rec-stat">
+        <div class="rs-label">POINTS CAPTURED</div>
+        <div class="rs-value" id="rec-points">0</div>
+      </div>
+      <div class="rec-stat">
+        <div class="rs-label">CURRENT G-FORCE</div>
+        <div class="rs-value" id="rec-gforce">—</div>
+      </div>
+      <div class="rec-stat">
+        <div class="rs-label">ELAPSED TIME</div>
+        <div class="rs-value" id="rec-elapsed">0:00</div>
+      </div>
+    </div>
+
+    <div class="rec-note">
+      Mount phone landscape on dash. G-force reads from the accelerometer — the app computes lateral + longitudinal forces automatically. GPS accuracy must be below 25m before recording starts.
+    </div>
+
+    <div class="btn-row">
+      <button class="btn btn-primary" id="rec-btn" onclick="Recorder.toggle()">▶ START RECORDING</button>
+      <button class="btn btn-ghost" onclick="App.showScreen('home')">← BACK</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     SCREEN: UPLOAD
+════════════════════════════════════════════════════════════════════════════ -->
+<div id="upload" class="screen hidden">
+  <div class="upload-panel">
+    <div class="hud-title">IMPORT TELEMETRY FILE</div>
+
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+      <div class="dz-icon">📁</div>
+      <div class="dz-text">DROP FILE HERE OR CLICK TO BROWSE</div>
+      <div class="dz-sub">GPX · CSV · JSON (ghost run export)</div>
+    </div>
+    <input type="file" id="file-input" accept=".gpx,.csv,.json,.txt"/>
+
+    <div class="format-grid">
+      <div class="format-item">
+        <div class="fmt-type">GPX</div>
+        <div class="fmt-desc">Strava, Garmin, Google Maps export. Trkpt elements with lat/lon/ele/time.</div>
+      </div>
+      <div class="format-item">
+        <div class="fmt-type">CSV</div>
+        <div class="fmt-desc">Columns: lat,lng,alt,gforce,timestamp — or with ax,ay,az instead of gforce.</div>
+      </div>
+      <div class="format-item">
+        <div class="fmt-type">JSON</div>
+        <div class="fmt-desc">Ghost Run export format. Array of point objects from a previous session.</div>
+      </div>
+      <div class="format-item">
+        <div class="fmt-type">PYTHON</div>
+        <div class="fmt-desc">Use the companion script to capture from OBD-II or phone sensors via adb.</div>
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn btn-ghost" onclick="App.showScreen('home')">← BACK</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     SCREEN: VISUALIZATION
+════════════════════════════════════════════════════════════════════════════ -->
+<div id="viz" class="screen hidden">
+  <!-- Three.js renders here -->
+  <div id="three-canvas"></div>
+  <div class="scanlines"></div>
+
+  <!-- Top HUD -->
+  <div id="hud-top" class="hud interactive">
+    <div class="top-left">
+      <h2>GHOST RUN</h2>
+      <div class="sub" id="hud-run-name">DEMO LAP · SRX 3.6L V6</div>
+    </div>
+    <div class="top-right">
+      <button class="ctrl-btn" onclick="Viz.exportRun()">↓ EXPORT</button>
+      <button class="ctrl-btn" onclick="Viz.saveRun()">💾 SAVE</button>
+      <button class="ctrl-btn danger" onclick="App.showScreen('home')">✕ EXIT</button>
+    </div>
+  </div>
+
+  <!-- Left panel -->
+  <div id="hud-left" class="hud">
+    <div class="hud-panel">
+      <div class="hud-title">TELEMETRY</div>
+      <div class="stat-row"><span class="stat-label">G-FORCE</span><span class="stat-value" id="sv-gforce" style="color:var(--green)">—</span></div>
+      <div class="stat-row"><span class="stat-label">SPEED EST</span><span class="stat-value" id="sv-speed" style="color:var(--white)">—</span></div>
+      <div class="stat-row"><span class="stat-label">ELEVATION</span><span class="stat-value" id="sv-elev" style="color:var(--white)">—</span></div>
+      <div class="stat-row"><span class="stat-label">LAP PROG</span><span class="stat-value" id="sv-prog" style="color:var(--dim)">—</span></div>
+    </div>
+    <div class="hud-panel">
+      <div class="hud-title">SESSION STATS</div>
+      <div class="stat-row"><span class="stat-label">PEAK G</span><span class="stat-value" id="sv-peakg" style="color:var(--red)">—</span></div>
+      <div class="stat-row"><span class="stat-label">MAX SPEED</span><span class="stat-value" id="sv-maxspeed" style="color:var(--white)">—</span></div>
+      <div class="stat-row"><span class="stat-label">TOTAL DIST</span><span class="stat-value" id="sv-dist" style="color:var(--white)">—</span></div>
+    </div>
+  </div>
+
+  <!-- Right panel -->
+  <div id="hud-right" class="hud interactive">
+    <div class="hud-panel">
+      <div class="hud-title">TRAIL LEGEND</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--green);box-shadow:0 0 6px var(--green)"></div><div class="legend-text">EFFICIENT · &lt; 0.28g</div></div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber)"></div><div class="legend-text">MODERATE · 0.28–0.52g</div></div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--red);box-shadow:0 0 6px var(--red)"></div><div class="legend-text">AGGRESSIVE · &gt; 0.52g</div></div>
+    </div>
+    <div class="hud-panel interactive">
+      <div class="hud-title">CAMERA</div>
+      <div class="cam-grid">
+        <button class="cam-btn active" id="cam-orbit" onclick="Viz.setCamera('orbit')">ORBIT</button>
+        <button class="cam-btn" id="cam-chase" onclick="Viz.setCamera('chase')">CHASE</button>
+        <button class="cam-btn" id="cam-top" onclick="Viz.setCamera('top')">TOP</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- G-meter -->
+  <div id="hud-gmeter" class="hud">
+    <svg id="gmeter-svg" width="108" height="72" viewBox="0 0 108 72"></svg>
+  </div>
+
+  <!-- Bottom bar -->
+  <div id="hud-bottom" class="hud">
+    <div class="timeline-row">
+      <button class="ctrl-btn" onclick="Viz.reset()">↺</button>
+      <button class="ctrl-btn active" id="play-btn" onclick="Viz.togglePlay()">▶ PLAY</button>
+      <div class="timeline-track">
+        <div class="timeline-colors" id="timeline-colors"></div>
+        <input type="range" id="scrubber" min="0" max="1000" value="0" oninput="Viz.scrub(this.value/1000)" onchange="Viz.scrub(this.value/1000)"/>
+      </div>
+      <div class="time-display" id="time-display">0:00.0</div>
+    </div>
+    <div class="bottom-hint">DRAG CANVAS TO ORBIT · SCROLL TO ZOOM · PINCH TO ZOOM ON MOBILE</div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     SCRIPT: ALL APP LOGIC
+════════════════════════════════════════════════════════════════════════════ -->
+<script>
+'use strict';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UTILITY
+// ─────────────────────────────────────────────────────────────────────────────
+function $(id) { return document.getElementById(id); }
+function showToast(msg, ms = 2600) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TELEMETRY COLOR
+// ─────────────────────────────────────────────────────────────────────────────
+function gForceToColor(g) {
+  if (g > 0.52) return new THREE.Color(0xff1a33);  // red: aggressive
+  if (g > 0.28) return new THREE.Color(0xff8800);  // amber: moderate
+  return new THREE.Color(0x00ff88);                 // green: clean
+}
+function gForceToHex(g) {
+  if (g > 0.52) return '#ff1a33';
+  if (g > 0.28) return '#ff8800';
+  return '#00ff88';
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DEMO TELEMETRY GENERATOR
+// Produces a synthetic city loop using layered sine/cosine functions.
+// Curvature is computed geometrically to derive realistic G-force values.
+// ─────────────────────────────────────────────────────────────────────────────
+function generateDemoTelemetry() {
+  const N = 420;
+  const points = [];
+
+  for (let i = 0; i < N; i++) {
+    const t = (i / N) * Math.PI * 2;
+
+    const x = Math.sin(t)*48 + Math.sin(t*2.7)*14 + Math.cos(t*1.3)*9 + Math.sin(t*5.1)*3;
+    const z = Math.cos(t)*42 + Math.cos(t*2.1)*11 + Math.sin(t*3.4)*6 + Math.cos(t*4.8)*2.5;
+    const y = Math.sin(t*3.5)*1.8 + Math.cos(t*7)*0.6;
+
+    // Approximate curvature via cross-product of consecutive direction vectors
+    let gForce = 0.08;
+    if (i >= 2) {
+      const p0 = points[i-2], p1 = points[i-1];
+      const d1x = p1.x - p0.x, d1z = p1.z - p0.z;
+      const d2x = x - p1.x,   d2z = z - p1.z;
+      const cross = Math.abs(d1x * d2z - d1z * d2x);
+      const len = (Math.hypot(d1x,d1z) * Math.hypot(d2x,d2z)) || 0.001;
+      const curvature = cross / (len + 0.001);
+      const speed = 0.4 + (1 - Math.min(curvature * 3, 1)) * 0.6;
+      gForce = Math.min(curvature * speed * 4.5 + 0.06, 1.0);
+    }
+
+    // Synthetic speed in mph (higher on straights, lower in corners)
+    const speed = Math.round(35 + (1 - Math.min(gForce * 1.5, 1)) * 45);
+
+    points.push({ x, y, z, gForce, speed, alt: y * 8, idx: i });
+  }
+  return points;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GPS → 3D COORDINATE PROJECTOR
+// Uses a local tangent plane (LTP) Mercator approximation.
+// Converts lat/lng in degrees to Three.js scene units where 1 unit ≈ 33 meters.
+// ─────────────────────────────────────────────────────────────────────────────
+const GeoProject = {
+  _origin: null,
+
+  // Call this with the first point of a run to establish local origin
+  setOrigin(lat, lng) {
+    this._origin = { lat, lng };
+  },
+
+  // Returns { x, z } in scene units. Note: Three.js Z maps to geographic south.
+  project(lat, lng) {
+    if (!this._origin) { this.setOrigin(lat, lng); }
+    const latRad = this._origin.lat * Math.PI / 180;
+    const metersPerDegLat = 111320;
+    const metersPerDegLng = 111320 * Math.cos(latRad);
+    const mx = (lng - this._origin.lng) * metersPerDegLng;
+    const mz = -(lat - this._origin.lat) * metersPerDegLat; // negate: north = negative Z
+    const UNITS_PER_METER = 0.03; // 1 km = 30 Three.js units
+    return { x: mx * UNITS_PER_METER, z: mz * UNITS_PER_METER };
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TELEMETRY PARSERS
+// ─────────────────────────────────────────────────────────────────────────────
+const Parsers = {
+
+  // GPX: standard XML track format exported by Strava, Garmin, Google Maps
+  parseGPX(text) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(text, 'text/xml');
+    const trkpts = Array.from(doc.querySelectorAll('trkpt'));
+    if (!trkpts.length) throw new Error('No track points found in GPX file');
+
+    GeoProject.setOrigin(
+      parseFloat(trkpts[0].getAttribute('lat')),
+      parseFloat(trkpts[0].getAttribute('lon'))
+    );
+
+    let prevPt = null, prevTime = null;
+    const points = trkpts.map((pt, i) => {
+      const lat = parseFloat(pt.getAttribute('lat'));
+      const lng = parseFloat(pt.getAttribute('lon'));
+      const alt = parseFloat(pt.querySelector('ele')?.textContent || 0);
+      const timeStr = pt.querySelector('time')?.textContent;
+      const timestamp = timeStr ? new Date(timeStr).getTime() / 1000 : i;
+
+      const { x, z } = GeoProject.project(lat, lng);
+      const y = alt * 0.03 * 3; // exaggerate elevation for visual clarity
+
+      // Estimate speed from distance/time between points
+      let speed = 0;
+      if (prevPt && prevTime !== null && timestamp > prevTime) {
+        const dx = x - prevPt.x, dz = z - prevPt.z;
+        const distUnits = Math.hypot(dx, dz);
+        const distMeters = distUnits / 0.03;
+        const dtSec = timestamp - prevTime;
+        speed = Math.round((distMeters / dtSec) * 2.237); // m/s → mph
+      }
+
+      prevPt = { x, z };
+      prevTime = timestamp;
+
+      return { x, y, z, lat, lng, alt, speed, gForce: 0, timestamp, idx: i };
+    });
+
+    // Estimate G-force from speed changes (derivative gives centripetal acceleration)
+    // This is less accurate than raw accelerometer but works for GPX-only files.
+    for (let i = 1; i < points.length - 1; i++) {
+      const p0 = points[i-1], p1 = points[i], p2 = points[i+1];
+      const d1x = p1.x - p0.x, d1z = p1.z - p0.z;
+      const d2x = p2.x - p1.x, d2z = p2.z - p1.z;
+      const cross = Math.abs(d1x * d2z - d1z * d2x);
+      const len = (Math.hypot(d1x,d1z) * Math.hypot(d2x,d2z)) || 0.001;
+      const curvature = cross / (len + 0.001);
+      const speedMs = (p1.speed || 30) / 2.237;
+      // Centripetal acceleration a = v² * curvature (approx)
+      points[i].gForce = Math.min((speedMs * speedMs * curvature * 0.3) / 9.81, 1.5);
+    }
+    points[0].gForce = points[1].gForce;
+    points[points.length-1].gForce = points[points.length-2].gForce;
+
+    return points;
+  },
+
+  // CSV: two supported schemas —
+  //   Schema A: lat,lng,alt,gforce,timestamp
+  //   Schema B: lat,lng,alt,ax,ay,az,timestamp  (raw accelerometer in m/s²)
+  parseCSV(text) {
+    const lines = text.trim().split('\n').filter(l => l.trim() && !l.startsWith('#'));
+    if (!lines.length) throw new Error('CSV file is empty');
+
+    const headers = lines[0].toLowerCase().split(',').map(h => h.trim());
+    const hasRawAccel = headers.includes('ax') || headers.includes('accel_x');
+    const dataLines = lines[0].match(/^[\d\-.]/) ? lines : lines.slice(1);
+
+    if (!dataLines.length) throw new Error('CSV has headers but no data rows');
+
+    GeoProject._origin = null; // reset for new file
+
+    const points = dataLines.map((line, i) => {
+      const vals = line.split(',').map(v => parseFloat(v.trim()));
+      const lat = vals[0], lng = vals[1];
+      const alt = vals[2] || 0;
+      let gForce;
+
+      if (hasRawAccel) {
+        // ax,ay,az columns — compute gravity-subtracted lateral acceleration
+        // Assumes phone mounted portrait (az ≈ 9.81 at rest)
+        const ax = vals[3] || 0, ay = vals[4] || 0; // lateral + longitudinal
+        gForce = Math.hypot(ax, ay) / 9.81;
+      } else {
+        gForce = vals[3] || 0;
+      }
+      const timestamp = vals[hasRawAccel ? 6 : 4] || i;
+
+      const { x, z } = GeoProject.project(lat, lng);
+      const y = alt * 0.03 * 3;
+      const speed = i > 0 ? Math.round(gForce * 55 + 20) : 0; // rough proxy
+
+      return { x, y, z, lat, lng, alt, gForce, speed, timestamp, idx: i };
+    });
+
+    return points.filter(p => !isNaN(p.x) && !isNaN(p.z));
+  },
+
+  // JSON: Ghost Run's own export format (array of point objects)
+  parseJSON(text) {
+    const data = JSON.parse(text);
+    const raw = Array.isArray(data) ? data : (data.points || []);
+    if (!raw.length) throw new Error('JSON file contains no telemetry points');
+
+    GeoProject._origin = null;
+
+    // Detect if points use lat/lng or already projected x/z
+    const hasGPS = raw[0].lat !== undefined;
+    if (hasGPS) GeoProject.setOrigin(raw[0].lat, raw[0].lng);
+
+    return raw.map((p, i) => {
+      let x = p.x, z = p.z;
+      if (hasGPS) { const proj = GeoProject.project(p.lat, p.lng); x = proj.x; z = proj.z; }
+      return {
+        x: x || 0, y: p.y || (p.alt || 0) * 0.09, z: z || 0,
+        lat: p.lat, lng: p.lng, alt: p.alt || 0,
+        gForce: p.gForce || p.g || 0,
+        speed: p.speed || 0,
+        timestamp: p.timestamp || p.t || i,
+        idx: i
+      };
+    });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LIVE GPS + ACCELEROMETER RECORDER
+// ─────────────────────────────────────────────────────────────────────────────
+const Recorder = {
+  isRecording: false,
+  points: [],
+  _gpsWatchId: null,
+  _latestGPS: null,
+  _latestAccel: { ax: 0, ay: 0, az: 0 },
+  _startTime: null,
+  _elapsed: 0,
+  _elapsedTimer: null,
+
+  // Request permissions then start watching GPS + motion
+  async toggle() {
+    if (this.isRecording) {
+      this.stop();
+    } else {
+      await this.start();
+    }
+  },
+
+  async start() {
+    // iOS 13+ requires explicit DeviceMotionEvent permission
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      try {
+        const perm = await DeviceMotionEvent.requestPermission();
+        if (perm !== 'granted') {
+          showToast('MOTION PERMISSION DENIED — G-FORCE WILL USE GPS PROXY');
+        }
+      } catch(e) {
+        showToast('COULD NOT REQUEST MOTION PERMISSION');
+      }
+    }
+
+    if (!navigator.geolocation) {
+      showToast('GPS NOT AVAILABLE ON THIS DEVICE/BROWSER');
+      return;
+    }
+
+    $('rec-status-text').textContent = 'ACQUIRING GPS SIGNAL...';
+    $('rec-dot').className = 'rec-dot'; // dim while waiting
+
+    // Watch GPS position
+    this._gpsWatchId = navigator.geolocation.watchPosition(
+      pos => this._onGPS(pos),
+      err => {
+        console.warn('GPS error:', err);
+        $('rec-status-text').textContent = 'GPS ERROR: ' + err.message.toUpperCase();
+      },
+      { enableHighAccuracy: true, maximumAge: 500, timeout: 10000 }
+    );
+
+    // Watch accelerometer
+    window.addEventListener('devicemotion', this._onMotion.bind(this));
+
+    this.isRecording = true;
+    this.points = [];
+    this._startTime = Date.now();
+    $('rec-btn').textContent = '⏹ STOP RECORDING';
+    $('rec-btn').style.borderColor = 'var(--red)';
+    $('rec-btn').style.color = 'var(--red)';
+
+    this._elapsedTimer = setInterval(() => {
+      const s = Math.floor((Date.now() - this._startTime) / 1000);
+      $('rec-elapsed').textContent = `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+    }, 1000);
+  },
+
+  stop() {
+    navigator.geolocation.clearWatch(this._gpsWatchId);
+    window.removeEventListener('devicemotion', this._onMotion);
+    clearInterval(this._elapsedTimer);
+    this.isRecording = false;
+    $('rec-dot').className = 'rec-dot';
+    $('rec-status-text').textContent = 'RECORDING STOPPED';
+    $('rec-btn').textContent = '▶ START RECORDING';
+    $('rec-btn').style.borderColor = '';
+    $('rec-btn').style.color = '';
+
+    if (this.points.length < 5) {
+      showToast('NOT ENOUGH POINTS CAPTURED — MINIMUM 5 REQUIRED');
+      return;
+    }
+
+    // Project GPS coords to 3D scene space
+    GeoProject._origin = null;
+    const processed = this.points.map((p, i) => {
+      const { x, z } = GeoProject.project(p.lat, p.lng);
+      return { ...p, x, z, y: (p.alt || 0) * 0.09, idx: i };
+    });
+
+    Viz.loadTelemetry(processed, `LIVE RUN · ${new Date().toLocaleTimeString()}`);
+    App.showScreen('viz');
+  },
+
+  _onGPS(pos) {
+    const { latitude: lat, longitude: lng, altitude: alt, accuracy } = pos.coords;
+    $('rec-gps-acc').textContent = `${Math.round(accuracy)}m`;
+
+    // Only record when accuracy is good enough to be useful
+    if (accuracy > 30) {
+      $('rec-status-text').textContent = `GPS ACQUIRING · ACCURACY ${Math.round(accuracy)}m`;
+      $('rec-dot').className = 'rec-dot'; // dim
+      return;
+    }
+
+    $('rec-dot').className = 'rec-dot active';
+    $('rec-status-text').textContent = `RECORDING · ${this.points.length} PTS`;
+
+    const { ax, ay, az } = this._latestAccel;
+    // Lateral G-force: sqrt(ax² + ay²) / 9.81, where az ≈ gravity (phone flat on dash)
+    const gForce = Math.min(Math.hypot(ax, ay) / 9.81, 3.0);
+    $('rec-gforce').textContent = gForce.toFixed(2) + 'g';
+    $('rec-points').textContent = this.points.length;
+
+    this.points.push({
+      lat, lng, alt: alt || 0,
+      ax, ay, az, gForce,
+      timestamp: pos.timestamp / 1000,
+      speed: 0 // computed post-processing
+    });
+
+    // Compute speed retroactively (GPS gives no speed directly in older specs,
+    // but pos.coords.speed is available on most modern browsers)
+    if (pos.coords.speed !== null && pos.coords.speed !== undefined) {
+      this.points[this.points.length-1].speed = Math.round(pos.coords.speed * 2.237);
+    }
+  },
+
+  _onMotion(e) {
+    // Prefer acceleration without gravity (if device supports it)
+    const a = e.acceleration || e.accelerationIncludingGravity;
+    if (!a) return;
+    this._latestAccel = {
+      ax: a.x || 0,
+      ay: a.y || 0,
+      az: a.z || 0
+    };
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FILE UPLOAD HANDLER
+// ─────────────────────────────────────────────────────────────────────────────
+function handleFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      let points;
+      const ext = file.name.split('.').pop().toLowerCase();
+      const text = e.target.result;
+
+      if (ext === 'gpx') {
+        points = Parsers.parseGPX(text);
+      } else if (ext === 'csv' || ext === 'txt') {
+        points = Parsers.parseCSV(text);
+      } else if (ext === 'json') {
+        points = Parsers.parseJSON(text);
+      } else {
+        // Auto-detect by content
+        if (text.trim().startsWith('<')) points = Parsers.parseGPX(text);
+        else if (text.trim().startsWith('[') || text.trim().startsWith('{')) points = Parsers.parseJSON(text);
+        else points = Parsers.parseCSV(text);
+      }
+
+      if (points.length < 3) throw new Error('File contains fewer than 3 valid telemetry points');
+
+      Viz.loadTelemetry(points, file.name.replace(/\.[^.]+$/, '').toUpperCase());
+      App.showScreen('viz');
+    } catch(err) {
+      showToast('PARSE ERROR: ' + err.message.toUpperCase().substring(0,50), 4000);
+      console.error('File parse error:', err);
+    }
+  };
+  reader.readAsText(file);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THREE.JS VISUALIZATION ENGINE
+// ─────────────────────────────────────────────────────────────────────────────
+const Viz = {
+  renderer: null,
+  scene: null,
+  camera: null,
+  ghost: null,
+  telemetry: null,
+  runName: '',
+  isPlaying: false,
+  progress: 0,
+  cameraMode: 'orbit',
+  _raf: null,
+  _playInterval: null,
+  _spherical: { theta: 0.45, phi: 0.72, radius: 115 },
+  _drag: { active: false, prevX: 0, prevY: 0 },
+  _trailGroup: null,
+  _peakG: 0,
+  _maxSpeed: 0,
+  _totalDist: 0,
+  _initialized: false,
+
+  // ── Init Three.js scene (called once on app boot) ─────────────────────────
+  init() {
+    if (this._initialized) return;
+    this._initialized = true;
+
+    const container = $('three-canvas');
+    const W = container.clientWidth, H = container.clientHeight;
+
+    // Renderer
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setSize(W, H);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    container.appendChild(this.renderer.domElement);
+
+    // Scene
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x010810);
+    this.scene.fog = new THREE.FogExp2(0x010810, 0.0055);
+
+    // Camera
+    this.camera = new THREE.PerspectiveCamera(55, W/H, 0.1, 1000);
+
+    // Lights
+    this.scene.add(new THREE.AmbientLight(0x0a1830, 3));
+    const fill = new THREE.DirectionalLight(0x203050, 1.5);
+    fill.position.set(20, 40, 30);
+    this.scene.add(fill);
+
+    // Roaming accent light (slowly orbits the scene for atmosphere)
+    const roam = new THREE.PointLight(0x0066ff, 5, 90);
+    roam.position.set(0, 25, 0);
+    this.scene.add(roam);
+    this.scene.userData.roamLight = roam;
+
+    // Grid floor — two overlaid for fine/coarse grid effect
+    const grid1 = new THREE.GridHelper(300, 60, 0x051525, 0x051525);
+    const grid2 = new THREE.GridHelper(300, 300, 0x030e1a, 0x030e1a);
+    grid1.position.y = -0.5;
+    grid2.position.y = -0.48;
+    this.scene.add(grid1, grid2);
+
+    // Star field
+    const starPos = [];
+    for (let i = 0; i < 3500; i++) {
+      starPos.push((Math.random()-0.5)*600, Math.random()*150+8, (Math.random()-0.5)*600);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+    this.scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x0d1f33, size: 0.4 })));
+
+    // Ghost car
+    this.ghost = this._buildGhostCar();
+    this.scene.add(this.ghost);
+
+    // Resize handler
+    window.addEventListener('resize', () => {
+      const W = container.clientWidth, H = container.clientHeight;
+      this.camera.aspect = W/H;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(W, H);
+    });
+
+    // Orbit controls (mouse + touch)
+    this._initOrbitControls(container);
+
+    // Render loop
+    this._renderLoop();
+  },
+
+  _renderLoop() {
+    let tick = 0;
+    const loop = () => {
+      this._raf = requestAnimationFrame(loop);
+      tick++;
+      if (this.scene.userData.roamLight) {
+        const rl = this.scene.userData.roamLight;
+        rl.position.x = Math.sin(tick * 0.007) * 40;
+        rl.position.z = Math.cos(tick * 0.007) * 40;
+      }
+      if (this.scene.userData.ring) {
+        this.scene.userData.ring.rotation.z += 0.012;
+      }
+      this.renderer.render(this.scene, this.camera);
+    };
+    loop();
+  },
+
+  // ── Load a telemetry array and rebuild the 3D trail ──────────────────────
+  loadTelemetry(points, name) {
+    this.telemetry = points;
+    this.runName = name || 'LOADED RUN';
+    this.progress = 0;
+    $('hud-run-name').textContent = name || 'LOADED RUN';
+
+    // Compute session stats
+    this._peakG = Math.max(...points.map(p => p.gForce || 0));
+    this._maxSpeed = Math.max(...points.map(p => p.speed || 0));
+    let dist = 0;
+    for (let i = 1; i < points.length; i++) {
+      const dx = points[i].x - points[i-1].x;
+      const dz = points[i].z - points[i-1].z;
+      dist += Math.hypot(dx, dz);
+    }
+    this._totalDist = dist / 0.03 / 1609.34; // scene units → meters → miles
+
+    $('sv-peakg').textContent = this._peakG.toFixed(2) + 'g';
+    $('sv-maxspeed').textContent = this._maxSpeed + ' MPH';
+    $('sv-dist').textContent = this._totalDist.toFixed(2) + ' MI';
+
+    // Rebuild 3D trail
+    this._buildTrail(points);
+
+    // Populate the colored timeline bar
+    this._buildTimelineBar(points);
+
+    // Reset ghost car position
+    this._updateGhostPosition(0);
+    this._updateOrbitCamera();
+  },
+
+  _buildTrail(points) {
+    // Remove old trail
+    if (this._trailGroup) this.scene.remove(this._trailGroup);
+    const group = new THREE.Group();
+
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i-1], b = points[i];
+      // Skip degenerate segments
+      const dx = b.x-a.x, dy = b.y-a.y, dz = b.z-a.z;
+      if (Math.hypot(dx,dy,dz) < 0.001) continue;
+
+      const col = gForceToColor(b.gForce || 0);
+      const path = new THREE.LineCurve3(
+        new THREE.Vector3(a.x, a.y + 0.4, a.z),
+        new THREE.Vector3(b.x, b.y + 0.4, b.z)
+      );
+
+      // Core tube
+      group.add(new THREE.Mesh(
+        new THREE.TubeGeometry(path, 1, 0.16, 6, false),
+        new THREE.MeshBasicMaterial({ color: col })
+      ));
+      // Glow halo
+      group.add(new THREE.Mesh(
+        new THREE.TubeGeometry(path, 1, 0.52, 6, false),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.11 })
+      ));
+    }
+
+    // Start/finish marker
+    const p0 = points[0];
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.18, 7, 7),
+      new THREE.MeshBasicMaterial({ color: 0xffee00 })
+    );
+    pole.position.set(p0.x, p0.y + 3.5, p0.z);
+    group.add(pole);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(3.2, 0.16, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xffee00, transparent: true, opacity: 0.55 })
+    );
+    ring.rotation.x = Math.PI/2;
+    ring.position.set(p0.x, p0.y + 0.5, p0.z);
+    this.scene.userData.ring = ring;
+    group.add(ring);
+
+    this._trailGroup = group;
+    this.scene.add(group);
+
+    // Recenter camera on trail's bounding box
+    const bbox = new THREE.Box3().setFromObject(group);
+    const center = new THREE.Vector3();
+    bbox.getCenter(center);
+    this.scene.userData.trailCenter = center;
+    const size = bbox.getSize(new THREE.Vector3());
+    this._spherical.radius = Math.max(size.x, size.z) * 1.1 + 20;
+    this._updateOrbitCamera();
+  },
+
+  _buildTimelineBar(points) {
+    const bar = $('timeline-colors');
+    bar.innerHTML = '';
+    // Downsample to 200 segments for performance
+    const N = 200;
+    const step = Math.max(1, Math.floor(points.length / N));
+    for (let i = 0; i < points.length; i += step) {
+      const div = document.createElement('div');
+      div.style.background = gForceToHex(points[i].gForce || 0);
+      div.style.opacity = '0.4';
+      bar.appendChild(div);
+    }
+  },
+
+  _buildGhostCar() {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshPhongMaterial({ color: 0x00c8ff, emissive: 0x002244, transparent: true, opacity: 0.5 });
+    const wireMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true, transparent: true, opacity: 0.2 });
+
+    const body = new THREE.BoxGeometry(2.1, 0.72, 4.6);
+    group.add(new THREE.Mesh(body, mat));
+    group.add(new THREE.Mesh(body.clone(), wireMat));
+
+    const cabin = new THREE.BoxGeometry(1.75, 0.58, 2.4);
+    const cabinM = new THREE.Mesh(cabin, mat);
+    cabinM.position.set(0, 0.65, -0.25);
+    group.add(cabinM);
+    const cabinW = new THREE.Mesh(cabin.clone(), wireMat);
+    cabinW.position.copy(cabinM.position);
+    group.add(cabinW);
+
+    // Headlights
+    [-0.75, 0.75].forEach(x => {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.12,8,8), new THREE.MeshBasicMaterial({ color: 0xbbddff }));
+      dot.position.set(x, 0.2, 2.35);
+      group.add(dot);
+      const light = new THREE.PointLight(0x00aaff, 2, 9);
+      light.position.copy(dot.position);
+      group.add(light);
+    });
+    // Taillights
+    [-0.65, 0.65].forEach(x => {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.1,8,8), new THREE.MeshBasicMaterial({ color: 0xff2244 }));
+      dot.position.set(x, 0.15, -2.35);
+      group.add(dot);
+      const light = new THREE.PointLight(0xff1133, 1.5, 6);
+      light.position.copy(dot.position);
+      group.add(light);
+    });
+
+    group.visible = false; // hidden until telemetry loaded
+    return group;
+  },
+
+  // ── Playback controls ─────────────────────────────────────────────────────
+  togglePlay() {
+    if (!this.telemetry) return;
+    this.isPlaying = !this.isPlaying;
+    $('play-btn').textContent = this.isPlaying ? '⏸ PAUSE' : '▶ PLAY';
+    $('play-btn').classList.toggle('active', this.isPlaying);
+
+    clearInterval(this._playInterval);
+    if (this.isPlaying) {
+      if (this.progress >= 1) this.progress = 0;
+      const N = this.telemetry.length;
+      // Aim for ~30fps playback, completing the run in ~N/30 seconds realtime
+      this._playInterval = setInterval(() => {
+        this.progress += 1 / N;
+        if (this.progress >= 1) {
+          this.progress = 1;
+          this.isPlaying = false;
+          $('play-btn').textContent = '▶ PLAY';
+          $('play-btn').classList.remove('active');
+          clearInterval(this._playInterval);
+        }
+        this._updateGhostPosition(this.progress);
+        $('scrubber').value = Math.round(this.progress * 1000);
+      }, 33); // ~30fps
+    }
+  },
+
+  scrub(val) {
+    clearInterval(this._playInterval);
+    this.isPlaying = false;
+    $('play-btn').textContent = '▶ PLAY';
+    $('play-btn').classList.remove('active');
+    this.progress = val;
+    this._updateGhostPosition(val);
+  },
+
+  reset() {
+    clearInterval(this._playInterval);
+    this.isPlaying = false;
+    this.progress = 0;
+    $('scrubber').value = 0;
+    $('play-btn').textContent = '▶ PLAY';
+    $('play-btn').classList.remove('active');
+    this._updateGhostPosition(0);
+  },
+
+  // ── Ghost car positioning + HUD update ────────────────────────────────────
+  _updateGhostPosition(prog) {
+    if (!this.telemetry || !this.ghost) return;
+    const tele = this.telemetry;
+    const idx = Math.min(Math.floor(prog * (tele.length - 1)), tele.length - 1);
+    const pt = tele[idx];
+    if (!pt) return;
+
+    this.ghost.visible = true;
+    this.ghost.position.set(pt.x, pt.y + 0.9, pt.z);
+    const nextIdx = Math.min(idx + 2, tele.length - 1);
+    const next = tele[nextIdx];
+    if (next) this.ghost.lookAt(next.x, next.y + 0.9, next.z);
+
+    // Chase camera
+    if (this.cameraMode === 'chase' && next) {
+      const dir = new THREE.Vector3(next.x - pt.x, 0, next.z - pt.z).normalize();
+      this.camera.position.set(pt.x - dir.x*14, pt.y + 5.5, pt.z - dir.z*14);
+      this.camera.lookAt(pt.x + dir.x*8, pt.y + 1.2, pt.z + dir.z*8);
+    }
+    // Top-down camera
+    if (this.cameraMode === 'top') {
+      this.camera.position.set(pt.x, 85, pt.z);
+      this.camera.lookAt(pt.x, 0, pt.z);
+    }
+
+    // HUD stats
+    const g = pt.gForce || 0;
+    const gColor = g > 0.52 ? 'var(--red)' : g > 0.28 ? 'var(--amber)' : 'var(--green)';
+    $('sv-gforce').textContent = g.toFixed(2) + 'g';
+    $('sv-gforce').style.color = gColor;
+    $('sv-speed').textContent = (pt.speed || 0) + ' MPH';
+    $('sv-elev').textContent = (pt.alt !== undefined ? Math.round(pt.alt) + ' FT' : '—');
+    $('sv-prog').textContent = (prog * 100).toFixed(1) + '%';
+
+    // Timer display
+    const totalSecs = (tele[tele.length-1].timestamp || tele.length/30) - (tele[0].timestamp || 0);
+    const elapsed = totalSecs * prog;
+    const mins = Math.floor(elapsed / 60);
+    const secs = (elapsed % 60).toFixed(1);
+    $('time-display').textContent = `${mins}:${secs.padStart(4,'0')}`;
+
+    // Update G-meter SVG
+    this._drawGMeter(g);
+  },
+
+  _drawGMeter(g) {
+    const svg = $('gmeter-svg');
+    const max = 1.5, pct = Math.min(g / max, 1);
+    const R = 38, CX = 54, CY = 50;
+    const startAngle = -210 * Math.PI/180;
+    const endAngle = 30 * Math.PI/180;
+    const angle = startAngle + (endAngle - startAngle) * pct;
+    const nx = CX + R*0.78*Math.cos(angle);
+    const ny = CY + R*0.78*Math.sin(angle);
+    const col = g > 0.52 ? '#ff1a33' : g > 0.28 ? '#ff8800' : '#00ff88';
+    const arcLen = R * 2.4 * pct;
+
+    svg.innerHTML = `
+      <circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="#061828" stroke-width="7"
+        stroke-dasharray="${R*2.4} 999" stroke-dashoffset="-${R*0.3}"
+        stroke-linecap="round" transform="rotate(-210 ${CX} ${CY})"/>
+      <circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="${col}" stroke-width="6"
+        stroke-dasharray="${arcLen} 999" stroke-dashoffset="-${R*0.3}"
+        stroke-linecap="round" transform="rotate(-210 ${CX} ${CY})"
+        style="filter:drop-shadow(0 0 6px ${col})"/>
+      <line x1="${CX}" y1="${CY}" x2="${nx}" y2="${ny}" stroke="${col}" stroke-width="2"
+        style="filter:drop-shadow(0 0 4px ${col})"/>
+      <circle cx="${CX}" cy="${CY}" r="3" fill="${col}"/>
+      <text x="${CX}" y="${CY+18}" text-anchor="middle" fill="${col}" font-size="12"
+        font-family="'Courier New',monospace" font-weight="bold">${g.toFixed(2)}g</text>
+      <text x="${CX}" y="${CY+30}" text-anchor="middle" fill="#0d2540" font-size="7"
+        font-family="'Courier New',monospace" letter-spacing="3">G-METER</text>`;
+  },
+
+  // ── Orbit camera control ──────────────────────────────────────────────────
+  _initOrbitControls(el) {
+    const d = this._drag, s = this._spherical;
+
+    const down = e => {
+      if (this.cameraMode !== 'orbit') return;
+      d.active = true;
+      d.prevX = e.clientX ?? e.touches?.[0]?.clientX;
+      d.prevY = e.clientY ?? e.touches?.[0]?.clientY;
+    };
+    const up = () => { d.active = false; };
+    const move = e => {
+      if (!d.active || this.cameraMode !== 'orbit') return;
+      const x = e.clientX ?? e.touches?.[0]?.clientX;
+      const y = e.clientY ?? e.touches?.[0]?.clientY;
+      s.theta -= (x - d.prevX) * 0.005;
+      s.phi = Math.max(0.1, Math.min(1.5, s.phi + (y - d.prevY) * 0.005));
+      d.prevX = x; d.prevY = y;
+      this._updateOrbitCamera();
+    };
+    const wheel = e => {
+      if (this.cameraMode !== 'orbit') return;
+      s.radius = Math.max(15, Math.min(250, s.radius + e.deltaY * 0.12));
+      this._updateOrbitCamera();
+    };
+    // Pinch to zoom on mobile
+    let _pinchDist = 0;
+    el.addEventListener('touchstart', e => {
+      down(e);
+      if (e.touches.length === 2) {
+        _pinchDist = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+      }
+    });
+    el.addEventListener('touchmove', e => {
+      if (e.touches.length === 2) {
+        const dist = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+        s.radius = Math.max(15, Math.min(250, s.radius - (dist - _pinchDist) * 0.15));
+        _pinchDist = dist;
+        this._updateOrbitCamera();
+        e.preventDefault();
+      } else { move(e); }
+    }, { passive: false });
+
+    el.addEventListener('mousedown', down);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('touchend', up);
+    window.addEventListener('mousemove', move);
+    el.addEventListener('wheel', wheel, { passive: true });
+  },
+
+  _updateOrbitCamera() {
+    const s = this._spherical;
+    const center = this.scene.userData.trailCenter || new THREE.Vector3(0, 4, 0);
+    this.camera.position.set(
+      center.x + s.radius * Math.sin(s.phi) * Math.sin(s.theta),
+      center.y + s.radius * Math.cos(s.phi),
+      center.z + s.radius * Math.sin(s.phi) * Math.cos(s.theta)
+    );
+    this.camera.lookAt(center);
+  },
+
+  setCamera(mode) {
+    this.cameraMode = mode;
+    ['orbit','chase','top'].forEach(m => {
+      const btn = $('cam-' + m);
+      if (btn) btn.classList.toggle('active', m === mode);
+    });
+    if (mode === 'orbit') this._updateOrbitCamera();
+  },
+
+  // ── Save / Export ─────────────────────────────────────────────────────────
+  saveRun() {
+    if (!this.telemetry) return;
+    const runs = JSON.parse(localStorage.getItem('ghost-runs') || '[]');
+    const id = Date.now();
+    runs.push({ id, name: this.runName, date: new Date().toISOString(), points: this.telemetry.length, peakG: this._peakG, maxSpeed: this._maxSpeed, dist: this._totalDist, data: this.telemetry });
+    localStorage.setItem('ghost-runs', JSON.stringify(runs));
+    App.refreshSavedList();
+    showToast('RUN SAVED LOCALLY ✓');
+  },
+
+  exportRun() {
+    if (!this.telemetry) return;
+    const json = JSON.stringify({ name: this.runName, exportedAt: new Date().toISOString(), version: '1.0', points: this.telemetry }, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (this.runName.replace(/[^a-z0-9]/gi,'-').toLowerCase() || 'ghost-run') + '.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast('EXPORTED AS JSON ✓');
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// APP CONTROLLER
+// ─────────────────────────────────────────────────────────────────────────────
+const App = {
+  currentScreen: 'home',
+
+  showScreen(id) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
+    $(id).classList.remove('hidden');
+    this.currentScreen = id;
+    if (id === 'home') this.refreshSavedList();
+  },
+
+  startDemo() {
+    const tele = generateDemoTelemetry();
+    Viz.loadTelemetry(tele, 'DEMO LAP · SRX 3.6L V6');
+    this.showScreen('viz');
+  },
+
+  startRecord() {
+    this.showScreen('record');
+  },
+
+  startUpload() {
+    this.showScreen('upload');
+  },
+
+  refreshSavedList() {
+    const list = $('saved-list');
+    const runs = JSON.parse(localStorage.getItem('ghost-runs') || '[]');
+    if (!runs.length) {
+      list.innerHTML = '<div class="no-saves">NO SAVED RUNS — RECORD OR IMPORT A LAP</div>';
+      return;
+    }
+    list.innerHTML = runs.map(r => `
+      <div class="saved-chip" onclick="App.loadSavedRun(${r.id})">
+        ${r.name || 'RUN'} · ${r.points}pts · ${(r.peakG||0).toFixed(2)}g
+        <span class="chip-del" onclick="event.stopPropagation();App.deleteSavedRun(${r.id})">✕</span>
+      </div>`).join('');
+  },
+
+  loadSavedRun(id) {
+    const runs = JSON.parse(localStorage.getItem('ghost-runs') || '[]');
+    const run = runs.find(r => r.id === id);
+    if (!run) return;
+    Viz.loadTelemetry(run.data, run.name);
+    this.showScreen('viz');
+  },
+
+  deleteSavedRun(id) {
+    const runs = JSON.parse(localStorage.getItem('ghost-runs') || '[]');
+    localStorage.setItem('ghost-runs', JSON.stringify(runs.filter(r => r.id !== id)));
+    this.refreshSavedList();
+    showToast('RUN DELETED');
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BOOTSTRAP
+// ─────────────────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+
+  // Register service worker (silently, won't break if it fails)
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(e => console.warn('[SW] Registration failed:', e));
+  }
+
+  // Initialize the Three.js engine before showing any screen
+  // (We show the viz screen invisible to allow Three.js to init in the DOM)
+  $('viz').classList.remove('hidden');
+  $('viz').style.visibility = 'hidden';
+  Viz.init();
+  $('viz').classList.add('hidden');
+  $('viz').style.visibility = '';
+
+  // File upload wiring
+  const fileInput = $('file-input');
+  fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+
+  const dz = $('dropzone');
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.classList.remove('drag-over');
+    handleFile(e.dataTransfer.files[0]);
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', e => {
+    if (App.currentScreen !== 'viz') return;
+    if (e.code === 'Space') { e.preventDefault(); Viz.togglePlay(); }
+    if (e.code === 'KeyR') Viz.reset();
+    if (e.code === 'Digit1') Viz.setCamera('orbit');
+    if (e.code === 'Digit2') Viz.setCamera('chase');
+    if (e.code === 'Digit3') Viz.setCamera('top');
+    if (e.code === 'Escape') App.showScreen('home');
+  });
+
+  // Mode card keyboard activation
+  document.querySelectorAll('.mode-card').forEach(card => {
+    card.addEventListener('keydown', e => { if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); card.click(); } });
+  });
+
+  // Check for URL params (for PWA shortcuts)
+  const urlParams = new URLSearchParams(window.location.search);
+  const initMode = urlParams.get('mode');
+
+  // Hide loader, show appropriate screen
+  setTimeout(() => {
+    $('loader').classList.add('hidden');
+    if (initMode === 'record') App.showScreen('record');
+    else if (initMode === 'demo') App.startDemo();
+    else App.showScreen('home');
+
+    // Trigger install banner check after UI settles (small delay feels natural)
+    setTimeout(() => InstallBanner.check(), 1800);
+  }, 600);
+});
+</script>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     PWA INSTALL BANNER
+     The banner HTML is injected at the bottom of the DOM so it layers above
+     everything else. The JS below handles all the Chrome / iOS logic.
+════════════════════════════════════════════════════════════════════════════ -->
+<div id="install-banner" role="dialog" aria-label="Install Ghost Run app">
+  <div class="install-inner">
+
+    <!-- Chrome / Android install UI (shown when beforeinstallprompt fires) -->
+    <div class="install-body" id="install-chrome-body">
+      <div class="install-icon">
+        <img src="icon-192.png" alt="Ghost Run icon" width="52" height="52"/>
+      </div>
+      <div class="install-text">
+        <div class="install-title">INSTALL GHOST RUN</div>
+        <div class="install-desc">
+          Add to home screen for
+          <span>offline use</span> · works at the track with
+          <span>no cell signal</span> · instant launch
+        </div>
+      </div>
+      <div class="install-actions">
+        <button class="install-btn install-btn-primary" onclick="InstallBanner.install()" id="install-confirm-btn">
+          ▶ INSTALL
+        </button>
+        <button class="install-btn install-btn-dismiss" onclick="InstallBanner.dismiss()">
+          NOT NOW
+        </button>
+      </div>
+    </div>
+
+    <!-- iOS Safari install UI (no beforeinstallprompt — must instruct manually) -->
+    <div class="install-ios-hint" id="install-ios-body" style="display:none">
+      <div class="ios-hint-icon">📲</div>
+      <div>
+        <div style="color:var(--white);font-size:10px;letter-spacing:3px;margin-bottom:6px;">INSTALL ON IOS</div>
+        <div>Tap the browser share button then "Add to Home Screen" to install Ghost Run as a native app.</div>
+        <div class="ios-steps">
+          <div class="ios-step highlight">① TAP ⎙ SHARE</div>
+          <div class="ios-step">→</div>
+          <div class="ios-step highlight">② ADD TO HOME SCREEN</div>
+          <div class="ios-step">→</div>
+          <div class="ios-step">③ DONE</div>
+        </div>
+      </div>
+      <button class="install-btn install-btn-dismiss" onclick="InstallBanner.dismiss()" style="flex-shrink:0;align-self:flex-start;">
+        ✕
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ─────────────────────────────────────────────────────────────────────────────
+// PWA INSTALL BANNER CONTROLLER
+//
+// How the Chrome install flow works:
+//   1. Browser fires 'beforeinstallprompt' when it decides the site is
+//      installable (HTTPS + manifest + SW + not already installed).
+//   2. We call e.preventDefault() to suppress Chrome's default bottom sheet.
+//   3. We store the event object in _deferredPrompt.
+//   4. When the user clicks our Install button, we call _deferredPrompt.prompt()
+//      which shows Chrome's native confirm dialog.
+//   5. We await userChoice to see if they accepted or dismissed.
+//
+// How the iOS flow works:
+//   Safari does NOT fire beforeinstallprompt — ever. The only install mechanism
+//   is the manual Share → Add to Home Screen flow. So on iOS we detect that we're
+//   in mobile Safari and are NOT already running as a PWA (window.navigator
+//   .standalone would be true if already installed), then show the instructional
+//   version of the banner instead.
+//
+// Dismissal persistence:
+//   We store dismissals in localStorage with a timestamp. If the user dismisses,
+//   we don't show the banner again for 14 days. If they've already installed
+//   (window.matchMedia('(display-mode: standalone)').matches), we never show it.
+// ─────────────────────────────────────────────────────────────────────────────
+const InstallBanner = {
+  _deferredPrompt: null,   // Chrome's deferred BeforeInstallPromptEvent
+  _bannerEl: null,
+  DISMISS_KEY: 'ghost-run-install-dismissed',
+  SNOOZE_DAYS: 14,
+
+  // Called once on app boot — wires up the Chrome event listener immediately
+  // (the event can fire before DOMContentLoaded in some cases, so we register early)
+  earlyInit() {
+    window.addEventListener('beforeinstallprompt', e => {
+      // Prevent Chrome from showing its own default banner
+      e.preventDefault();
+      // Park the event — we'll use it when the user clicks Install
+      this._deferredPrompt = e;
+    });
+
+    // When the app is successfully installed, hide the banner and clear storage
+    window.addEventListener('appinstalled', () => {
+      this._hideBanner();
+      localStorage.removeItem(this.DISMISS_KEY);
+      showToast('GHOST RUN INSTALLED ✓');
+      console.log('[PWA] App installed successfully');
+    });
+  },
+
+  // Called after the app UI has loaded — decides whether to show the banner
+  check() {
+    this._bannerEl = document.getElementById('install-banner');
+
+    // Don't show if already running as installed PWA
+    if (window.matchMedia('(display-mode: standalone)').matches) return;
+    if (window.navigator.standalone === true) return; // iOS PWA check
+
+    // Don't show if user dismissed recently
+    const dismissedAt = parseInt(localStorage.getItem(this.DISMISS_KEY) || '0', 10);
+    if (dismissedAt) {
+      const daysSince = (Date.now() - dismissedAt) / (1000 * 60 * 60 * 24);
+      if (daysSince < this.SNOOZE_DAYS) return;
+    }
+
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+    const isChromeLike = this._deferredPrompt !== null;
+
+    if (isChromeLike) {
+      // Chrome / Edge / Samsung Internet on Android — show the full install prompt
+      document.getElementById('install-chrome-body').style.display = 'flex';
+      document.getElementById('install-ios-body').style.display = 'none';
+      this._showBanner();
+    } else if (isIOS && isSafari) {
+      // iOS Safari — show the manual instructions
+      document.getElementById('install-chrome-body').style.display = 'none';
+      document.getElementById('install-ios-body').style.display = 'flex';
+      this._showBanner();
+    }
+    // Any other browser (Firefox, desktop Chrome without prompt) — stay silent
+  },
+
+  // Trigger Chrome's native install confirm dialog
+  async install() {
+    if (!this._deferredPrompt) return;
+
+    const btn = document.getElementById('install-confirm-btn');
+    btn.textContent = 'INSTALLING...';
+    btn.style.opacity = '0.6';
+
+    try {
+      // This is the actual Chrome install trigger
+      this._deferredPrompt.prompt();
+      const { outcome } = await this._deferredPrompt.userChoice;
+
+      if (outcome === 'accepted') {
+        // 'appinstalled' event will fire and handle the success state
+        this._hideBanner();
+      } else {
+        // User dismissed Chrome's confirm dialog — reset our button, snooze briefly
+        btn.textContent = '▶ INSTALL';
+        btn.style.opacity = '1';
+        this._snooze(3); // only 3 days if they explicitly declined at the OS level
+      }
+    } catch (err) {
+      console.warn('[PWA] Install prompt failed:', err);
+      btn.textContent = '▶ INSTALL';
+      btn.style.opacity = '1';
+    }
+
+    this._deferredPrompt = null;
+  },
+
+  // User clicked "Not Now" — remember the dismissal for SNOOZE_DAYS
+  dismiss() {
+    this._snooze(this.SNOOZE_DAYS);
+    this._hideBanner();
+  },
+
+  _snooze(days) {
+    // Store timestamp — check() uses this to decide whether to show again
+    localStorage.setItem(this.DISMISS_KEY, String(Date.now()));
+    // (days param is informational for now; the check always reads SNOOZE_DAYS)
+  },
+
+  _showBanner() {
+    // Small timeout so the banner doesn't crash into the initial page load animation
+    setTimeout(() => {
+      this._bannerEl.classList.add('visible');
+    }, 80);
+  },
+
+  _hideBanner() {
+    this._bannerEl.classList.remove('visible');
+  }
+};
+
+// Register the Chrome event listener immediately — BEFORE DOMContentLoaded
+// because beforeinstallprompt can fire early on some Chrome versions
+InstallBanner.earlyInit();
+</script>
+
+</body>
+</html>
